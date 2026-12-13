@@ -812,8 +812,12 @@
     const PREVIEW = 6;
     let offset = 0, showStudents = true, openUid = '', openAll = false;
     const box = CP.modal('', { size: 'md', onShow: b => b.classList.add('gs-modal') });
+    const token = String((CP._gsSeq = (CP._gsSeq || 0) + 1));
+    box.dataset.gs = token;
+    const alive = () => box.dataset.gs === token;
 
     function shell(w, total, list) {
+      if (!alive()) return;
       const totalPoints = list.reduce((a, s) => a + Number(s.points || 0), 0);
       const maxK = Math.floor((Date.now() - GS_ANCHOR) / GS_SPAN);
       box.innerHTML = `
@@ -847,6 +851,7 @@
     }
 
     function renderStudents(list, w) {
+      if (!alive()) return;
       const wrap = box.querySelector('#gs-students');
       if (!wrap) return;
       if (!list.length) { wrap.innerHTML = '<div class="gs-empty">本组暂无学生</div>'; return; }
@@ -874,11 +879,13 @@
     }
 
     async function loadStudentDetail(uid, w) {
+      if (!alive()) return;
       const slot = box.querySelector('#gsd-' + CSS.escape(uid));
       if (!slot) return;
       slot.innerHTML = '<div class="gs-empty">加载中…</div>';
       try {
         const r = await CP.api(`/records?student=${encodeURIComponent(uid)}&start=${w.start}&end=${w.end}&limit=300&include_hidden=1&hidden_scope=stats`, { handle401: false });
+        if (!alive()) return;
         const rows = (r && r.data) || [];
         if (!rows.length) { slot.innerHTML = '<div class="gs-empty">本期无记录</div>'; return; }
         const sum = rows.reduce((a, x) => a + (x.type === 'sub' ? -Number(x.points || 0) : Number(x.points || 0)), 0);
@@ -898,10 +905,12 @@
     }
 
     async function load() {
+      if (!alive()) return;
       const w = gsWindow(offset);
       if (!box.querySelector('.gs-head')) box.innerHTML = '<div class="gs-empty" style="padding:30px">加载中…</div>';
       try {
         const r = await CP.api(`/window-stats?group_id=${group.id}&start=${w.start}&end=${w.end}`, { handle401: false });
+        if (!alive()) return;
         const list = (r && r.students) || [];
         const total = r && typeof r.total === 'number' ? r.total : list.reduce((a, b) => a + b.delta, 0);
         shell(w, total, list);
@@ -910,7 +919,8 @@
       }
     }
 
-    box.addEventListener('click', async e => {
+    box.onclick = async e => {
+      if (!alive()) return;
       const nav = e.target.closest('[data-gsnav]');
       if (nav) { offset += Number(nav.getAttribute('data-gsnav')); openUid = ''; openAll = false; await load(); return; }
       const more = e.target.closest('[data-gsmore]');
@@ -927,7 +937,7 @@
         box.querySelectorAll('.gs-stu-detail').forEach(d => { d.innerHTML = ''; });
         await loadStudentDetail(uid, gsWindow(offset));
       }
-    });
+    };
 
     load();
   };
