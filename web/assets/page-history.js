@@ -16,14 +16,16 @@ function weekStart(ms) { // 本地自然周，周一为始
   return d.getTime();
 }
 function monthStart(ms) { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); }
+function localDayMs(s) { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d).getTime(); }
+function localDayEndMs(s) { return localDayMs(s) + 86399999; }
 
 function buildQuery(reset) {
   if (reset) { state.offset = 0; state.list = []; state.hasMore = true; }
   const p = new URLSearchParams();
   p.set('limit', LIMIT);
   p.set('offset', state.offset);
-  if (state.start) p.set('start', state.start);
-  if (state.end) p.set('end', state.end);
+  if (state.start) p.set('start', localDayMs(state.start));
+  if (state.end) p.set('end', localDayEndMs(state.end));
   if (state.type !== 'all') p.set('type', state.type);
   if (state.kw) p.set('kw', state.kw);
   return p;
@@ -185,7 +187,7 @@ async function previewCount(box) {
   const hint = box.querySelector('#ex-count');
   try {
     const p = new URLSearchParams({ limit: 1, offset: 0 });
-    if (s) p.set('start', s); if (e) p.set('end', e);
+    if (s) p.set('start', localDayMs(s)); if (e) p.set('end', localDayEndMs(e));
     const d = await CP.api('/records?' + p.toString());
     const { total } = parseRecordsResp(d);
     hint.textContent = `将导出 ${total} 条记录`;
@@ -197,7 +199,7 @@ async function doExport(box) {
   btn.disabled = true;
   try {
     const p = new URLSearchParams();
-    if (s) p.set('start', s); if (e) p.set('end', e);
+    if (s) p.set('start', localDayMs(s)); if (e) p.set('end', localDayEndMs(e));
     const res = await CP.api('/export/records?' + p.toString(), { raw: true });
     const text = (res.data && res.data.rawText) || (typeof res.data === 'string' ? res.data : '');
     const blob = new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' });
