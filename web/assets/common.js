@@ -730,6 +730,7 @@
   };
 
   /* ---------- 主题风格：苹果风 / 液态玻璃 ---------- */
+  CP.isAdminArea = /^\/admin(\/|$)/.test(location.pathname);
   const STYLES = ['apple', 'liquid', 'vivid'];
   CP.getStyle = function () {
     let v = 'apple';
@@ -740,7 +741,8 @@
     try { localStorage.setItem(LS_STYLE, STYLES.includes(v) ? v : 'apple'); } catch (e) {}
   };
   CP.applyStyle = function () {
-    const s = CP.bootstrap && CP.bootstrap.style_switch_enabled === '0' ? 'apple' : CP.getStyle();
+    const locked = CP.bootstrap && CP.bootstrap.style_switch_enabled === '0' && !CP.isAdminArea;
+    const s = locked ? 'apple' : CP.getStyle();
     if (s === 'apple') delete document.documentElement.dataset.style;
     else document.documentElement.dataset.style = s;
   };
@@ -774,6 +776,122 @@
       CP.closeModal();
       CP.toast('已切换为' + names[v], 'success');
     });
+  };
+
+  /* ---------- 小组双周积分统计（每 14 天一期，首期 2026-11-30 00:00 起） ---------- */
+  const GS_ANCHOR = new Date(2026, 10, 30).getTime();
+  const GS_SPAN = 14 * 86400000;
+  function gsWindow(offset) {
+    const k = Math.max(0, Math.floor((Date.now() - GS_ANCHOR) / GS_SPAN) + (offset || 0));
+    const start = GS_ANCHOR + k * GS_SPAN;
+    return { k, start, end: start + GS_SPAN - 1 };
+  }
+  function gsSign(v) { return (v > 0 ? '+' : '') + v; }
+  function gsColor(v) { return v > 0 ? 'var(--green)' : v < 0 ? 'var(--red)' : 'var(--text-3)'; }
+  function gsRangeText(w) {
+    const p = n => String(n).padStart(2, '0');
+    const f = ms => { const d = new Date(ms); return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())}`; };
+    return `${f(w.start)} — ${f(w.end)}`;
+  }
+  CP.openGroupStats = function (group, opts = {}) {
+    if (!group) return;
+    const color = group.color || '#007aff';
+    let offset = 0, showStudents = false, openUid = '';
+    const box = CP.modal('', { size: 'md' });
+
+    function shell(w, total, list) {
+      const totalPoints = list.reduce((a, s) => a + Number(s.points || 0), 0);
+      box.innerHTML = `
+        <div class="gs-head">
+          <div class="gs-ico" style="background:${color}1a;color:${color}"><i class="fas fa-chart-simple"></i></div>
+          <div style="flex:1;min-width:0">
+            <div class="gs-title">${CP.esc(group.name || '小组')} · 双周积分</div>
+            <div class="gs-sub">${gsRangeText(w)} · 第 ${w.k + 1} 期</div>
+          </div>
+          <div class="gs-nav">
+            <button class="gs-nav-btn" data-gsnav="-1" ${w.k <= 0 ? 'disabled' : ''}><i class="fas fa-chevron-left"></i></button>
+            <button class="gs-nav-btn" data-gsnav="1" ${w.k >= Math.floor((Date.now() - GS_ANCHOR) / GS_SPAN) ? 'disabled' : ''}><i class="fas fa-chevron-right"></i></button>
+          </div>
+        </div>
+        <div class="gs-total">
+          <div class="gs-total-v" style="color:${gsColor(total)}">${gsSign(total)}</div>
+          <div class="gs-total-l">本期全组积分变化</div>
+          <div class="gs-total-now">当前全组总分 <b style="color:${color}">${totalPoints}</b></div>
+        </div>
+        <button class="btn btn-soft btn-sm" data-gsmore style="width:100%;margin-top:4px">
+          <i class="fas fa-users"></i> ${showStudents ? '收起学生明细' : '更多信息'}
+        </button>
+        <div id="gs-students" style="margin-top:10px"></div>`;
+      if (showStudents) renderStudents(list, w);
+    }
+
+    function renderStudents(list, w) {
+      const wrap = box.querySelector('#gs-students');
+      if (!wrap) return;
+      if (!list.length) { wrap.innerHTML = '<div class="gs-empty">本组暂无学生</div>'; return; }
+      wrap.innerHTML = list.map(s => `
+        <div class="gs-stu" data-gsstu="${CP.esc(s.uid)}">
+          <div class="gs-stu-main">
+            <div style="min-width:0">
+              <div class="gs-stu-name">${CP.esc(s.name)}</div>
+              <div class="gs-stu-no">学号 ${s.student_no ? CP.esc(s.student_no) : '—'}</div>
+            </div>
+            <div class="gs-stu-delta" style="color:${gsColor(s.delta)}">${gsSign(s.delta)}</div>
+          </div>
+          <div class="gs-stu-detail" id="gsd-${CP.esc(s.uid)}"></div>
+        </div>`).join('');
+      if (openUid) loadStudentDetail(openUid, w);
+    }
+
+    async function loadStudentDetail(uid, w) {
+      const slot = box.querySelector('#gsd-' + CSS.escape(uid));
+      if (!slot) return;
+      slot.innerHTML = '<div class="gs-empty">加载中…</div>';
+      try {
+        const r = await CP.api(`/records?student=${encodeURIComponent(uid)}&start=${w.start}&end=${w.end}&limit=300${opts.includeHidden ? '&include_hidden=1' : ''}`, { handle401: false });
+        const rows = (r && r.data) || [];
+        slot.innerHTML = rows.length ? rows.map(x => {
+          const v = x.type === 'sub' ? -Number(x.points || 0) : Number(x.points || 0);
+          return `<div class="gs-rec">
+            <span class="gs-rec-t">${CP.fmtTime(x.created_at, true)}</span>
+            <span class="gs-rec-r">${CP.esc(x.reason || '-')}</span>
+            <span class="gs-rec-v" style="color:${gsColor(v)}">${gsSign(v)}</span>
+          </div>`;
+        }).join('') : '<div class="gs-empty">本期无记录</div>';
+      } catch (e) { slot.innerHTML = '<div class="gs-empty">加载失败</div>'; }
+    }
+
+    async function load() {
+      const w = gsWindow(offset);
+      box.innerHTML = '<div class="gs-empty" style="padding:30px">加载中…</div>';
+      try {
+        const r = await CP.api(`/window-stats?group_id=${group.id}&start=${w.start}&end=${w.end}${opts.includeHidden ? '&include_hidden=1' : ''}`, { handle401: false });
+        const list = (r && r.students) || [];
+        const total = r && typeof r.total === 'number' ? r.total : list.reduce((a, b) => a + b.delta, 0);
+        shell(w, total, list);
+      } catch (e) {
+        box.innerHTML = `<div class="gs-empty" style="padding:30px">加载失败：${CP.esc(e.message || '')}</div>`;
+      }
+    }
+
+    box.addEventListener('click', async e => {
+      const nav = e.target.closest('[data-gsnav]');
+      if (nav) { offset += Number(nav.getAttribute('data-gsnav')); await load(); return; }
+      const more = e.target.closest('[data-gsmore]');
+      if (more) { showStudents = !showStudents; openUid = ''; await load(); return; }
+      const stu = e.target.closest('[data-gsstu]');
+      if (stu) {
+        const uid = stu.getAttribute('data-gsstu');
+        const slot = box.querySelector('#gsd-' + CSS.escape(uid));
+        if (!slot) return;
+        if (openUid === uid && slot.innerHTML) { openUid = ''; slot.innerHTML = ''; return; }
+        openUid = uid;
+        box.querySelectorAll('.gs-stu-detail').forEach(d => { d.innerHTML = ''; });
+        await loadStudentDetail(uid, gsWindow(offset));
+      }
+    });
+
+    load();
   };
 
   /* ---------- 液态玻璃折射引擎（per-element userSpaceOnUse，失败回退纯 CSS） ---------- */
@@ -988,7 +1106,7 @@
       ['极速预载', 'fa-gauge-high', 'preload'],
       ['意见反馈', 'fa-comment-dots', 'feedback'],
       ['关于版本', 'fa-circle-info', 'version']
-    ].filter(it => !(it[2] === 'style' && CP.bootstrap && CP.bootstrap.style_switch_enabled === '0'));
+    ].filter(it => !(it[2] === 'style' && CP.bootstrap && CP.bootstrap.style_switch_enabled === '0' && !CP.isAdminArea));
     pop.innerHTML = '<div class="ss-title">更多</div>' + items
       .map(it => `<button class="ss-item" data-act="${it[2]}"><i class="fas ${it[1]}"></i><span>${it[0]}</span></button>`).join('');
     document.body.appendChild(back);

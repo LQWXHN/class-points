@@ -662,7 +662,7 @@ let recordsById = new Map();
             return `<div class="grp-card ${sel ? 'sel' : ''}" style="--c:${g.color}" ${clickAttr}>
               <div class="grp-head">
                 <div class="flex aic gap-10" style="min-width:0">
-                  ${groupAvatarHtml(g)}
+                  <div ${uiState.groupBatch ? '' : `onclick="event.stopPropagation();App.openGroupStats(${g.id})" title="查看双周积分" style="cursor:pointer;flex:none"`}>${groupAvatarHtml(g)}</div>
                   <div style="min-width:0">
                     <div style="font-size:14px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap">${CP.esc(g.name)}<span class="badge" style="background:${g.color}1c;color:${g.color}">第${idx + 1}组</span></div>
                     <div class="text-3" style="font-size:11px;margin-top:2px">${members.length} 名成员 · 平均 ${avg.toFixed(2)} 分</div>
@@ -678,6 +678,10 @@ let recordsById = new Map();
     </div>`;
   }
   function toggleGroupBatch() { uiState.groupBatch = !uiState.groupBatch; uiState.groupSel.clear(); renderGroupsPage(); }
+  function openGroupStats(id) {
+    const g = appData.groups.find(x => x.id === id);
+    if (g) CP.openGroupStats({ id: g.id, name: g.name, color: g.color }, { includeHidden: true });
+  }
   function toggleGrpSelect(id, e) {
     if (e && e.target && e.target.tagName === 'INPUT') { if (e.target.checked) uiState.groupSel.add(id); else uiState.groupSel.delete(id); }
     else { if (uiState.groupSel.has(id)) uiState.groupSel.delete(id); else uiState.groupSel.add(id); }
@@ -3051,7 +3055,7 @@ let recordsById = new Map();
     showEditSysAnn, doEditSysAnn, delSysAnn, closeSysAnnModal,
     saMode, saInsertImg, toggleSysAnnActive,
     tierAddRow, tierDelRow, saveTierRules,
-    loadRecords, showFabricate, editFabricate, deleteFabricate,
+    loadRecords, showFabricate, editFabricate, deleteFabricate, openGroupStats,
     exportRank, showExportRecords, doExportRecords,
     doBackupCreate, doBackupDownload, downloadBackup, restoreFromCloud, deleteBackup, showRestoreModal, doRestoreFile,
     switchBackupSide,

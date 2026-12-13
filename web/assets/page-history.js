@@ -7,6 +7,7 @@ const state = {
   type: 'all', kw: '', start: '', end: '',
   list: [], offset: 0, total: 0, loading: false, hasMore: true
 };
+let IS_SUPER = false;
 
 function dayStart(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
 function weekStart(ms) { // 本地自然周，周一为始
@@ -76,14 +77,17 @@ function ptHTML(r) {
 }
 
 function rowHTML(r) {
+  const fab = IS_SUPER && r.fabricated;
+  const ops = IS_SUPER ? `<td style="text-align:right;white-space:nowrap">${fab ? `<button class="fab-op" data-fab-edit="${CP.esc(r.uid)}" title="编辑拟造记录"><i class="fas fa-pen"></i></button><button class="fab-op fab-del" data-fab-del="${CP.esc(r.uid)}" title="删除拟造记录"><i class="fas fa-trash"></i></button>` : ''}</td>` : '';
   return `<tr>
-    <td>${CP.esc(r.student_name || '-')}</td>
+    <td>${CP.esc(r.student_name || '-')}${fab ? ' <span class="fab-badge">拟造</span>' : ''}</td>
     <td class="text-2">${CP.esc(r.group_name || '未分组')}</td>
     <td>${typeChip(r)}</td>
     <td class="text-2">${CP.esc(r.reason || '-')}</td>
     <td style="text-align:right">${ptHTML(r)}</td>
     <td class="text-2">${CP.esc(r.operator || 'device')}</td>
     <td class="text-2 nowrap">${CP.fmtTime(r.created_at, true)}</td>
+    ${ops}
   </tr>`;
 }
 
@@ -93,20 +97,20 @@ function render() {
   const tb = document.getElementById('tbody');
   if (tb) tb.innerHTML = state.list.length
     ? state.list.map(rowHTML).join('')
-    : '<tr><td colspan="7" style="text-align:center;color:var(--text-3);padding:30px">暂无记录</td></tr>';
+    : `<tr><td colspan="${IS_SUPER ? 8 : 7}" style="text-align:center;color:var(--text-3);padding:30px">暂无记录</td></tr>`;
   // 移动卡片
   const mc = document.getElementById('mobile-cards');
   if (mc) mc.innerHTML = state.list.length ? state.list.map(r => `
     <div class="card mrec fade-in">
       <div class="mrec-top">
         <div>
-          <div class="mrec-name">${CP.esc(r.student_name || '-')}</div>
+          <div class="mrec-name">${CP.esc(r.student_name || '-')}${IS_SUPER && r.fabricated ? ' <span class="fab-badge">拟造</span>' : ''}</div>
           <div class="mrec-sub">${CP.esc(r.group_name || '未分组')} · ${CP.esc(r.operator || 'device')}</div>
         </div>
         ${ptHTML(r)}
       </div>
       <div class="mrec-reason">${typeChip(r)} ${CP.esc(r.reason || '-')}</div>
-      <div class="mrec-foot"><span></span><span>${CP.fmtTime(r.created_at, true)}</span></div>
+      <div class="mrec-foot"><span>${IS_SUPER && r.fabricated ? `<button class="fab-op" data-fab-edit="${CP.esc(r.uid)}"><i class="fas fa-pen"></i> 编辑</button><button class="fab-op fab-del" data-fab-del="${CP.esc(r.uid)}"><i class="fas fa-trash"></i> 删除</button>` : ''}</span><span>${CP.fmtTime(r.created_at, true)}</span></div>
     </div>`).join('')
     : '<div class="empty"><i class="fas fa-clipboard-list"></i><p>暂无记录</p></div>';
   // 加载更多
@@ -366,8 +370,66 @@ async function openFabricateModal() {
   setType('add');
 }
 
+/* ---------- 拟造记录编辑 / 删除（v5.6，仅超管） ---------- */
+function findRec(uid) { return state.list.find(x => x.uid === uid); }
+function openEditFab(uid) {
+  const r = findRec(uid);
+  if (!r) return CP.toast('记录已失效，请刷新', 'warn');
+  const signed = r.type === 'sub' ? -Number(r.points || 0) : Number(r.points || 0);
+  const d = new Date(Number(r.created_at) - new Date().getTimezoneOffset() * 60000);
+  const box = CP.modal(`
+    <h3><i class="fas fa-pen" style="color:var(--orange);margin-right:7px"></i>编辑拟造记录</h3>
+    <p class="text-2" style="margin:0 0 12px">${CP.esc(r.student_name || '')} · 保存后自动修正积分</p>
+    <div class="form-row"><label class="form-label">原因</label>
+      <input id="ef-reason" class="form-input" maxlength="200" value="${CP.esc(r.reason || '')}"></div>
+    <div class="form-row"><label class="form-label">分值（带符号）</label>
+      <input id="ef-points" type="number" class="form-input" value="${signed}" style="text-align:center;font-weight:700"></div>
+    <div class="form-row"><label class="form-label">操作者</label>
+      <input id="ef-operator" class="form-input" maxlength="30" value="${CP.esc(r.operator || 'device')}"></div>
+    <div class="form-row"><label class="form-label">时间</label>
+      <input id="ef-time" type="datetime-local" step="1" class="form-input" value="${d.toISOString().slice(0, 19)}"></div>
+    <div class="modal-foot">
+      <button class="btn" data-act="cancel">取消</button>
+      <button class="btn btn-primary" data-act="ok">保存</button>
+    </div>`, { size: 'sm' });
+  box.querySelector('[data-act=cancel]').onclick = () => CP.closeModal();
+  box.querySelector('[data-act=ok]').onclick = async () => {
+    const reason = box.querySelector('#ef-reason').value.trim();
+    const points = parseInt(box.querySelector('#ef-points').value);
+    const operator = box.querySelector('#ef-operator').value.trim() || 'device';
+    const timeStr = box.querySelector('#ef-time').value;
+    if (!reason) return CP.toast('请填写原因', 'warn');
+    if (!Number.isInteger(points) || points === 0) return CP.toast('分值需为非零整数', 'warn');
+    const body = { reason, points, operator };
+    if (timeStr) { const t = new Date(timeStr).getTime(); if (t) body.time = t; }
+    const btn = box.querySelector('[data-act=ok]'); btn.disabled = true;
+    try {
+      await CP.api('/points/fabricate/' + encodeURIComponent(uid), { method: 'PUT', body });
+      CP.closeModal();
+      CP.toast('已保存，积分已同步修正', 'success');
+      await load(true);
+    } catch (e) { CP.failToast(e, '保存失败'); btn.disabled = false; }
+  };
+}
+async function deleteFab(uid) {
+  const r = findRec(uid);
+  const name = r ? r.student_name : '';
+  if (!confirm(`删除这条拟造记录吗？${name ? '（' + name + '）' : ''}将同时回滚它对积分的影响。`)) return;
+  try {
+    await CP.api('/points/fabricate/' + encodeURIComponent(uid), { method: 'DELETE' });
+    CP.toast('已删除，积分已回滚', 'success');
+    await load(true);
+  } catch (e) { CP.failToast(e, '删除失败'); }
+}
+
 /* ---------- 事件 ---------- */
 function bind() {
+  document.addEventListener('click', e => {
+    const ed = e.target.closest('[data-fab-edit]');
+    if (ed) { e.preventDefault(); openEditFab(ed.getAttribute('data-fab-edit')); return; }
+    const dl = e.target.closest('[data-fab-del]');
+    if (dl) { e.preventDefault(); deleteFab(dl.getAttribute('data-fab-del')); }
+  });
   document.querySelectorAll('#type-seg button').forEach(b => b.onclick = () => setType(b.dataset.t));
   $('f-kw').addEventListener('input', function () { state.kw = this.value.trim(); clearTimeout(this._t); this._t = setTimeout(() => load(true), 300); });
   $('f-start').onchange = function () { state.start = this.value; load(true); };
@@ -396,8 +458,11 @@ function bind() {
       const me = await CP.api('/auth/me', { handle401: false });
       const d = (me && (me.data || me)) || {};
       if (d.role === 'super') {
+        IS_SUPER = true;
         const fb = $('btn-fabricate');
         if (fb) { fb.style.display = ''; fb.onclick = openFabricateModal; }
+        const headRow = document.querySelector('#tbody') ? document.querySelector('#tbody').closest('table').querySelector('thead tr') : null;
+        if (headRow) headRow.insertAdjacentHTML('beforeend', '<th style="text-align:right;width:88px">操作</th>');
       }
     } catch {}
   }

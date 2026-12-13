@@ -41,6 +41,7 @@ export function pointsRoutes() {
     const groupMap = new Map();
     const groups = await db.all('SELECT id, name FROM groups WHERE deleted=0');
     for (const g of groups) groupMap.set(g.id, g.name);
+    const pointsNow = new Map();
 
     await db.tx(async () => {
       for (const op of operations) {
@@ -59,7 +60,9 @@ export function pointsRoutes() {
           opPoints = Math.abs(opPoints);
           if (opType === 'sub') opPoints = -opPoints;
         }
-        const newPoints = (student.points || 0) + opPoints;
+        const base = pointsNow.has(student.id) ? pointsNow.get(student.id) : Number(student.points || 0);
+        const newPoints = base + opPoints;
+        pointsNow.set(student.id, newPoints);
         await db.run('UPDATE students SET points=?, updated_at=? WHERE id=?', newPoints, t, student.id);
         const studentSnap = {
           uid: student.uid, name: student.name, student_no: student.student_no,

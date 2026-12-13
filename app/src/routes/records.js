@@ -8,6 +8,7 @@ function fmtTs(ms) {
 }
 
 const BASELINE_HIDE = "NOT (type='set' AND reason='期初余额（数据迁移）') AND hidden=0";
+const BASELINE_ONLY = "NOT (type='set' AND reason='期初余额（数据迁移）')";
 
 function range(start, end) {
   let s = null, e = null;
@@ -25,8 +26,8 @@ function range(start, end) {
 export function recordsRoutes() {
   const app = new Hono();
 
-  function buildWhere(query) {
-    const cond = [BASELINE_HIDE];
+  function buildWhere(query, opts = {}) {
+    const cond = [opts.includeHidden ? BASELINE_ONLY : BASELINE_HIDE];
     const params = [];
     const { s, e } = range(query.start, query.end);
     if (s !== null) { cond.push('created_at >= ?'); params.push(s); }
@@ -52,7 +53,7 @@ export function recordsRoutes() {
     const isSuper = me && me.role === 'super';
     const limit = parseInt(c.req.query('limit') || '100');
     const offset = parseInt(c.req.query('offset') || '0');
-    const { whereSql, params } = buildWhere(c.req.query());
+    const { whereSql, params } = buildWhere(c.req.query, { includeHidden: isSuper && c.req.query('include_hidden') === '1' });
     const sql = `SELECT * FROM point_records WHERE ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`;
     const rows = await db.all(sql, ...params, limit, offset);
     const totalRow = await db.get(
@@ -85,7 +86,7 @@ export function recordsRoutes() {
               SUM(CASE WHEN type='sub' THEN points ELSE 0 END) AS sub_sum,
               COUNT(*) AS cnt
        FROM point_records
-       WHERE hidden=0 AND created_at>=? AND created_at<=?
+       WHERE ${BASELINE_ONLY} AND type IN ('add','sub') AND created_at>=? AND created_at<=?
          AND student_uid IN (${uids.map(() => '?').join(',')})
        GROUP BY student_uid`,
       s, e, ...uids);
