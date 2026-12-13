@@ -182,9 +182,9 @@ function cardsHTML() {
             <div class="grp-title">
               ${g.avatar
                 ? (CP.resolveAvatar(g.avatar).img
-                  ? `<div class="grp-icon" style="width:44px;height:44px;border-radius:50%;overflow:hidden;flex:none;border:2px solid ${g.color};display:flex;align-items:center;justify-content:center"><img src="${CP.esc(CP.resolveAvatar(g.avatar).img)}" style="width:100%;height:100%;object-fit:cover" draggable="false"></div>`
-                  : `<div class="grp-icon" style="width:44px;height:44px;border-radius:50%;flex:none;border:2px solid ${g.color};display:flex;align-items:center;justify-content:center;font-size:22px;background:${g.color}1a">${CP.esc(g.avatar)}</div>`)
-                : `<div class="grp-icon" style="background:${g.color}1a;color:${g.color}"><i class="fas fa-users"></i></div>`}
+                  ? `<div class="grp-icon" data-gstats="${g.id}" title="查看双周积分" style="cursor:pointer;width:44px;height:44px;border-radius:50%;overflow:hidden;flex:none;border:2px solid ${g.color};display:flex;align-items:center;justify-content:center"><img src="${CP.esc(CP.resolveAvatar(g.avatar).img)}" style="width:100%;height:100%;object-fit:cover" draggable="false"></div>`
+                  : `<div class="grp-icon" data-gstats="${g.id}" title="查看双周积分" style="cursor:pointer;width:44px;height:44px;border-radius:50%;flex:none;border:2px solid ${g.color};display:flex;align-items:center;justify-content:center;font-size:22px;background:${g.color}1a">${CP.esc(g.avatar)}</div>`)
+                : `<div class="grp-icon" data-gstats="${g.id}" title="查看双周积分" style="cursor:pointer;background:${g.color}1a;color:${g.color}"><i class="fas fa-users"></i></div>`}
               <div style="min-width:0">
                 <div class="grp-name">${CP.esc(g.name)}<span class="grp-num" style="background:${g.color}1a;color:${g.color}">第${idx + 1}组</span></div>
                 <div class="grp-count">${members.length} 名成员</div>
@@ -739,6 +739,133 @@ function showTierHelp() {
 }
 
 /* ---------- 事件绑定（委托） ---------- */
+/* ---------- 小组双周统计（每 14 天一期，首期 2026-11-30 00:00 起） ---------- */
+const GS_ANCHOR = new Date(2026, 10, 30).getTime();
+const GS_SPAN = 14 * 86400000;
+const GS_DAYS = ['日', '一', '二', '三', '四', '五', '六'];
+function gsWindow(offset) {
+  const idx = Math.floor((Date.now() - GS_ANCHOR) / GS_SPAN);
+  const k = Math.max(0, idx + offset);
+  const start = GS_ANCHOR + k * GS_SPAN;
+  return { k, start, end: start + GS_SPAN - 1 };
+}
+function gsSign(v) { return (v > 0 ? '+' : '') + v; }
+function gsColor(v) { return v > 0 ? 'var(--green)' : v < 0 ? 'var(--red)' : 'var(--text-3)'; }
+function gsDate(ms) {
+  const d = new Date(ms), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} 周${GS_DAYS[d.getDay()]}`;
+}
+function gsRangeText(w) {
+  const s = new Date(w.start), e = new Date(w.end), p = n => String(n).padStart(2, '0');
+  const f = d => `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())}`;
+  return `${f(s)} — ${f(e)}`;
+}
+
+async function openGroupStats(groupId, startOffset) {
+  const g = appData.groups.find(x => x.id === groupId);
+  if (!g) return;
+  let offset = startOffset || 0;
+  let showStudents = false;
+  let openUid = '';
+  const box = CP.modal('', { size: 'md' });
+
+  function shell(w, total, stuList) {
+    const members = appData.students.filter(s => s.group_id === g.id);
+    const totalPoints = members.reduce((a, s) => a + (s.points || 0), 0);
+    const head = `
+      <div class="gs-head">
+        <div class="gs-ico" style="background:${g.color}1a;color:${g.color}"><i class="fas fa-chart-simple"></i></div>
+        <div style="flex:1;min-width:0">
+          <div class="gs-title">${CP.esc(g.name)} · 双周积分</div>
+          <div class="gs-sub">${gsRangeText(w)} · 第 ${w.k + 1} 期</div>
+        </div>
+        <div class="gs-nav">
+          <button class="gs-nav-btn" data-gsnav="-1" ${w.k <= 0 ? 'disabled' : ''}><i class="fas fa-chevron-left"></i></button>
+          <button class="gs-nav-btn" data-gsnav="1" ${w.k >= Math.floor((Date.now() - GS_ANCHOR) / GS_SPAN) ? 'disabled' : ''}><i class="fas fa-chevron-right"></i></button>
+        </div>
+      </div>
+      <div class="gs-total">
+        <div class="gs-total-v" style="color:${gsColor(total)}">${gsSign(total)}</div>
+        <div class="gs-total-l">本期全组积分变化</div>
+        <div class="gs-total-now">当前全组总分 <b style="color:${g.color}">${totalPoints}</b></div>
+      </div>
+      <button class="btn btn-soft btn-sm" data-gsmore style="width:100%;margin-top:4px">
+        <i class="fas fa-users"></i> ${showStudents ? '收起学生明细' : '更多信息'}
+      </button>
+      <div id="gs-students" style="margin-top:10px"></div>`;
+    box.innerHTML = head;
+    if (showStudents && stuList) renderStudents(stuList, w);
+  }
+
+  async function renderStudents(list, w) {
+    const wrap = box.querySelector('#gs-students');
+    if (!wrap) return;
+    if (!list.length) { wrap.innerHTML = '<div class="gs-empty">本组暂无学生</div>'; return; }
+    wrap.innerHTML = list.map(s => `
+      <div class="gs-stu" data-gsstu="${CP.esc(s.uid)}">
+        <div class="gs-stu-main">
+          <div style="min-width:0">
+            <div class="gs-stu-name">${CP.esc(s.name)}</div>
+            <div class="gs-stu-no">学号 ${s.student_no ? CP.esc(s.student_no) : '—'}</div>
+          </div>
+          <div class="gs-stu-delta" style="color:${gsColor(s.delta)}">${gsSign(s.delta)}</div>
+        </div>
+        <div class="gs-stu-detail" id="gsd-${CP.esc(s.uid)}"></div>
+      </div>`).join('');
+    if (openUid) await loadStudentDetail(openUid, w);
+  }
+
+  async function loadStudentDetail(uid, w) {
+    const slot = box.querySelector('#gsd-' + CSS.escape(uid));
+    if (!slot) return;
+    slot.innerHTML = '<div class="gs-empty">加载中…</div>';
+    try {
+      const r = await CP.api(`/records?student=${encodeURIComponent(uid)}&start=${w.start}&end=${w.end}&limit=300`, { handle401: false });
+      const rows = (r && r.data) || [];
+      slot.innerHTML = rows.length ? rows.map(x => {
+        const v = x.type === 'sub' ? -Number(x.points || 0) : Number(x.points || 0);
+        return `<div class="gs-rec">
+          <span class="gs-rec-t">${CP.fmtTime(x.created_at, true)}</span>
+          <span class="gs-rec-r">${CP.esc(x.reason || '-')}</span>
+          <span class="gs-rec-v" style="color:${gsColor(v)}">${gsSign(v)}</span>
+        </div>`;
+      }).join('') : '<div class="gs-empty">本期无记录</div>';
+    } catch (e) { slot.innerHTML = '<div class="gs-empty">加载失败</div>'; }
+  }
+
+  async function load() {
+    const w = gsWindow(offset);
+    box.innerHTML = '<div class="gs-empty" style="padding:30px">加载中…</div>';
+    try {
+      const r = await CP.api(`/window-stats?group_id=${g.id}&start=${w.start}&end=${w.end}`, { handle401: false });
+      const list = (r && r.students) || [];
+      const total = r && typeof r.total === 'number' ? r.total : list.reduce((a, b) => a + b.delta, 0);
+      shell(w, total, list);
+    } catch (e) {
+      box.innerHTML = `<div class="gs-empty" style="padding:30px">加载失败：${CP.esc(e.message || '')}</div>`;
+    }
+  }
+
+  box.addEventListener('click', async e => {
+    const nav = e.target.closest('[data-gsnav]');
+    if (nav) { offset += Number(nav.getAttribute('data-gsnav')); await load(); return; }
+    const more = e.target.closest('[data-gsmore]');
+    if (more) { showStudents = !showStudents; openUid = ''; await load(); return; }
+    const stu = e.target.closest('[data-gsstu]');
+    if (stu) {
+      const uid = stu.getAttribute('data-gsstu');
+      const slot = box.querySelector('#gsd-' + CSS.escape(uid));
+      if (!slot) return;
+      if (openUid === uid && slot.innerHTML) { openUid = ''; slot.innerHTML = ''; return; }
+      openUid = uid;
+      box.querySelectorAll('.gs-stu-detail').forEach(d => { d.innerHTML = ''; });
+      await loadStudentDetail(uid, gsWindow(offset));
+    }
+  });
+
+  await load();
+}
+
 function bindEvents() {
   $('search-input').addEventListener('input', function () { ui.search = this.value; renderCards(); });
   $('tab-stu').onclick = () => switchTab('students');
@@ -759,6 +886,11 @@ function bindEvents() {
     if (q) { e.stopPropagation(); const [sid, type] = q.getAttribute('data-quick').split('|'); quickChange(Number(sid), type); return; }
     const sg = e.target.closest('[data-selgroup]');
     if (sg) { selectGroup(Number(sg.getAttribute('data-selgroup'))); return; }
+    const gst = e.target.closest('[data-gstats]');
+    if (gst) {
+      if (CP.bootstrap.group_stats_enabled === '0') return;
+      openGroupStats(Number(gst.getAttribute('data-gstats'))); return;
+    }
     const tg = e.target.closest('[data-toggle]');
     if (tg) { toggleSelect(Number(tg.getAttribute('data-toggle'))); return; }
   });

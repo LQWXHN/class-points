@@ -1,6 +1,20 @@
 import { Hono } from 'hono';
 import { uid, now, verifyUser, verifyDevice, writeSyncEvent } from './_helpers.js';
 
+function deltaOf(rec) {
+  if (!rec) return 0;
+  const p = Number(rec.points || 0);
+  if (rec.type === 'add') return p;
+  if (rec.type === 'sub') return -p;
+  return 0;
+}
+
+async function studentIdOf(db, rec) {
+  if (rec.student_id != null) return rec.student_id;
+  const r = await db.get('SELECT id FROM students WHERE uid=?', rec.student_uid);
+  return r ? r.id : null;
+}
+
 export function pointsRoutes() {
   const app = new Hono();
   const ORIGIN = (c) => c.get('origin') || '';
@@ -171,6 +185,91 @@ export function pointsRoutes() {
       results.push({ student_uid: s.uid, student_name: s.name, new_points: newPoints });
     }
     return c.json({ ok: true, count: results.length, results });
+  });
+
+  // v5.6: PUT /points/fabricate/:uid — 仅 super，编辑拟造记录（同步修正学生积分）
+  app.put('/points/fabricate/:uid', async (c) => {
+    const me = await verifyUser(c);
+    if (!me || me.role !== 'super') return c.json({ ok: false, error: '需要超管权限' }, 403);
+    const db = c.get('db');
+    const recUid = c.req.param('uid');
+    const rec = await db.get('SELECT * FROM point_records WHERE uid=?', recUid);
+    if (!rec) return c.json({ ok: false, error: '记录不存在' }, 404);
+    if (!rec.fabricated) return c.json({ ok: false, error: '仅可编辑拟造记录' }, 403);
+
+    const body = await c.req.json().catch(() => ({}));
+    const reason = body.reason !== undefined ? String(body.reason).trim().slice(0, 200) : rec.reason;
+    if (!reason) return c.json({ ok: false, error: '原因不能为空' }, 400);
+
+    let type = rec.type, absPoints = Number(rec.points || 0);
+    if (body.points !== undefined) {
+      const pts = parseInt(body.points);
+      if (!Number.isInteger(pts) || pts === 0) return c.json({ ok: false, error: '分值需为非零整数' }, 400);
+      type = pts > 0 ? 'add' : 'sub';
+      absPoints = Math.abs(pts);
+    }
+    const time = body.time !== undefined ? (Number(body.time) || rec.created_at) : rec.created_at;
+    const operator = body.operator !== undefined ? (String(body.operator).trim().slice(0, 30) || 'device') : rec.operator;
+
+    const newRec = { ...rec, type, reason, points: absPoints, operator, created_at: time };
+    const diff = deltaOf(newRec) - deltaOf(rec);
+    const sid = await studentIdOf(db, rec);
+    const stuBefore = sid != null ? await db.get('SELECT * FROM students WHERE id=?', sid) : null;
+    const t = now();
+
+    await db.tx(async () => {
+      await db.run('UPDATE point_records SET type=?, reason=?, points=?, operator=?, created_at=? WHERE uid=?',
+        type, reason, absPoints, operator, time, recUid);
+      if (sid != null && diff !== 0) {
+        await db.run('UPDATE students SET points=points+?, updated_at=? WHERE id=?', diff, t, sid);
+      }
+    });
+    if (stuBefore && diff !== 0) {
+      await writeSyncEvent(db, { tbl: 'students', row_uid: stuBefore.uid, op: 'upsert', snapshot: {
+        uid: stuBefore.uid, name: stuBefore.name, student_no: stuBefore.student_no, group_id: stuBefore.group_id,
+        group_uid: stuBefore.group_uid, points: Number(stuBefore.points || 0) + diff, avatar: stuBefore.avatar,
+        created_at: stuBefore.created_at, updated_at: t, deleted: 0,
+      }, origin: ORIGIN(c) });
+    }
+    await writeSyncEvent(db, { tbl: 'point_records', row_uid: recUid, op: 'patch', snapshot: {
+      uid: recUid, student_id: rec.student_id, student_uid: rec.student_uid, student_name: rec.student_name,
+      group_name: rec.group_name, type, reason, points: absPoints, operator,
+      apply: 1, hidden: rec.hidden ? 1 : 0, created_at: time, fabricated: 1,
+    }, apply_delta: 1, origin: ORIGIN(c) });
+    return c.json({ ok: true });
+  });
+
+  // v5.6: DELETE /points/fabricate/:uid — 仅 super，删除拟造记录（回滚其对积分的影响）
+  app.delete('/points/fabricate/:uid', async (c) => {
+    const me = await verifyUser(c);
+    if (!me || me.role !== 'super') return c.json({ ok: false, error: '需要超管权限' }, 403);
+    const db = c.get('db');
+    const recUid = c.req.param('uid');
+    const rec = await db.get('SELECT * FROM point_records WHERE uid=?', recUid);
+    if (!rec) return c.json({ ok: false, error: '记录不存在' }, 404);
+    if (!rec.fabricated) return c.json({ ok: false, error: '仅可删除拟造记录' }, 403);
+
+    const delta = deltaOf(rec);
+    const sid = await studentIdOf(db, rec);
+    const stuBefore = sid != null ? await db.get('SELECT * FROM students WHERE id=?', sid) : null;
+    const t = now();
+    await db.tx(async () => {
+      await db.run('DELETE FROM point_records WHERE uid=?', recUid);
+      if (sid != null && delta !== 0) {
+        await db.run('UPDATE students SET points=points-?, updated_at=? WHERE id=?', delta, t, sid);
+      }
+    });
+    if (stuBefore && delta !== 0) {
+      await writeSyncEvent(db, { tbl: 'students', row_uid: stuBefore.uid, op: 'upsert', snapshot: {
+        uid: stuBefore.uid, name: stuBefore.name, student_no: stuBefore.student_no, group_id: stuBefore.group_id,
+        group_uid: stuBefore.group_uid, points: Number(stuBefore.points || 0) - delta, avatar: stuBefore.avatar,
+        created_at: stuBefore.created_at, updated_at: t, deleted: 0,
+      }, origin: ORIGIN(c) });
+    }
+    await writeSyncEvent(db, { tbl: 'point_records', row_uid: recUid, op: 'delete', snapshot: {
+      uid: recUid, student_uid: rec.student_uid, type: rec.type, points: rec.points,
+    }, apply_delta: 1, origin: ORIGIN(c) });
+    return c.json({ ok: true });
   });
 
   return app;

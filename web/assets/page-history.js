@@ -260,7 +260,7 @@ async function openFabricateModal() {
         </div></div>
     </div>
     <div class="form-row"><label class="form-label">操作者</label>
-      <input id="fab-operator" type="text" class="form-input" value="teacher" maxlength="30"></div>
+      <input id="fab-operator" type="text" class="form-input" value="device" maxlength="30"></div>
     <div class="form-row"><label class="form-label">时间</label>
       <input id="fab-time" type="datetime-local" step="1" class="form-input" value="${defTime}"></div>
     <div class="modal-foot">
@@ -356,7 +356,7 @@ async function openFabricateModal() {
     if (!time || isNaN(time)) return CP.toast('时间格式不正确', 'warn');
     const btn = box.querySelector('[data-act=ok]'); btn.disabled = true;
     try {
-      const operator = (box.querySelector('#fab-operator').value || '').trim() || 'teacher';
+      const operator = (box.querySelector('#fab-operator').value || '').trim() || 'device';
       await CP.api('/points/fabricate', { method: 'POST', body: { target, id, reason, points: p, time, operator } });
       CP.closeModal();
       CP.toast('已拟造记录', 'success');

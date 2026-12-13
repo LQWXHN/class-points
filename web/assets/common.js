@@ -534,7 +534,8 @@
   CP.bootstrap = {
     sites: [{ name: '主站', url: 'https://points.example.com' }, { name: '备用站', url: 'https://points1.example.com' }],
     ext_links: {}, system_version: '', notify_sound: 'ganlu', notify_sound_url: '',
-    ctx_menu_title: '你想干嘛？', saying_link: 'https://uapis.cn', custom_stickers: [], modal_blur_enabled: '1'
+    ctx_menu_title: '你想干嘛？', saying_link: 'https://uapis.cn', custom_stickers: [], modal_blur_enabled: '1',
+    style_switch_enabled: '1', group_stats_enabled: '1'
   };
   // 弹窗背景模糊开关：在 <html> 上切换 class，CSS 见 apple.css（:root.modal-blur-off）
   CP.applyModalBlur = function () {
@@ -553,7 +554,10 @@
       if (d.saying_link !== undefined) CP.bootstrap.saying_link = d.saying_link;
       if (Array.isArray(d.custom_stickers)) CP.bootstrap.custom_stickers = d.custom_stickers;
       if (d.modal_blur_enabled !== undefined) CP.bootstrap.modal_blur_enabled = d.modal_blur_enabled;
+      if (d.style_switch_enabled !== undefined) CP.bootstrap.style_switch_enabled = d.style_switch_enabled;
+      if (d.group_stats_enabled !== undefined) CP.bootstrap.group_stats_enabled = d.group_stats_enabled;
       CP.applyModalBlur();
+      CP.applyStyle();
     } catch (e) { /* 静默 */ }
     return CP.bootstrap;
   };
@@ -736,7 +740,7 @@
     try { localStorage.setItem(LS_STYLE, STYLES.includes(v) ? v : 'apple'); } catch (e) {}
   };
   CP.applyStyle = function () {
-    const s = CP.getStyle();
+    const s = CP.bootstrap && CP.bootstrap.style_switch_enabled === '0' ? 'apple' : CP.getStyle();
     if (s === 'apple') delete document.documentElement.dataset.style;
     else document.documentElement.dataset.style = s;
   };
@@ -978,13 +982,15 @@
     back.className = 'site-switch-back';
     pop = document.createElement('div');
     pop.className = 'site-switch-pop more-pop';
-    pop.innerHTML = '<div class="ss-title">更多</div>' + [
+    const items = [
       ['切换站点', 'fa-globe', 'switch'],
       ['风格切换', 'fa-palette', 'style'],
       ['极速预载', 'fa-gauge-high', 'preload'],
       ['意见反馈', 'fa-comment-dots', 'feedback'],
       ['关于版本', 'fa-circle-info', 'version']
-    ].map(it => `<button class="ss-item" data-act="${it[2]}"><i class="fas ${it[1]}"></i><span>${it[0]}</span></button>`).join('');
+    ].filter(it => !(it[2] === 'style' && CP.bootstrap && CP.bootstrap.style_switch_enabled === '0'));
+    pop.innerHTML = '<div class="ss-title">更多</div>' + items
+      .map(it => `<button class="ss-item" data-act="${it[2]}"><i class="fas ${it[1]}"></i><span>${it[0]}</span></button>`).join('');
     document.body.appendChild(back);
     document.body.appendChild(pop);
     const r = anchor.getBoundingClientRect();

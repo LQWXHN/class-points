@@ -435,10 +435,41 @@ export async function replayEvent(db, ev) {
   if (tbl === 'point_records') {
     const snap = parseSnap(ev.snapshot);
     if (!snap.uid) return;
-    const exists = await db.get('SELECT id FROM point_records WHERE uid=?', snap.uid);
-    if (exists) return;
+    const existed = await db.get('SELECT * FROM point_records WHERE uid=?', snap.uid);
+    const deltaOf = (r) => {
+      if (!r) return 0;
+      const p = Number(r.points || 0);
+      return r.type === 'add' ? p : (r.type === 'sub' ? -p : 0);
+    };
+    const adjust = async (sid, diff) => {
+      if (!sid || !diff) return;
+      const stu = await db.get('SELECT points FROM students WHERE id=?', sid);
+      if (!stu) return;
+      await db.run('UPDATE students SET points=?, updated_at=? WHERE id=?', Number(stu.points || 0) + diff, Date.now(), sid);
+    };
     const sidRow = await db.get('SELECT id FROM students WHERE uid=?', snap.student_uid);
     const sid = sidRow ? sidRow.id : null;
+
+    // v5.6: 拟造记录删除/编辑（仅超管操作）——按分值差回滚学生积分
+    if (ev.op === 'delete') {
+      if (!existed) return;
+      if (ev.apply_delta === 1) await adjust(sid || existed.student_id, -deltaOf(existed));
+      await db.run('DELETE FROM point_records WHERE uid=?', snap.uid);
+      return;
+    }
+    if (ev.op === 'patch') {
+      if (!existed) return;
+      await db.run('UPDATE point_records SET type=?, reason=?, points=?, operator=?, created_at=? WHERE uid=?',
+        snap.type || 'add', snap.reason || '', snap.points || 0, snap.operator || '',
+        snap.created_at || existed.created_at, snap.uid);
+      if (ev.apply_delta === 1) {
+        const diff = deltaOf(snap) - deltaOf(existed);
+        await adjust(sid || existed.student_id, diff);
+      }
+      return;
+    }
+
+    if (existed) return;
     const t = snap.created_at || Date.now();
     await db.run(
       `INSERT INTO point_records (uid, student_id, student_uid, student_name, group_name, type, reason, points, operator, apply, hidden, created_at, fabricated)

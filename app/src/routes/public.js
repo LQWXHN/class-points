@@ -21,6 +21,8 @@ export function publicRoutes() {
     const ctxMenuTitle = await getConfig(db, 'ctx_menu_title') || '你想干嘛？';
     const sayingLink = await getConfig(db, 'saying_link') || 'https://uapis.cn';
     const customStickers = await getConfig(db, 'custom_stickers') || '[]';
+    const styleSwitch = await getConfig(db, 'style_switch_enabled');
+    const groupStats = await getConfig(db, 'group_stats_enabled');
     let sitesArr = [], extObj = {}, stickersArr = [];
     try { sitesArr = JSON.parse(sites); } catch {}
     try { extObj = JSON.parse(extLinks); } catch {}
@@ -36,6 +38,8 @@ export function publicRoutes() {
       ctx_menu_title: ctxMenuTitle,
       saying_link: sayingLink,
       custom_stickers: stickersArr,
+      style_switch_enabled: styleSwitch === '0' ? '0' : '1',
+      group_stats_enabled: groupStats === '0' ? '0' : '1',
       instance: c.get('origin') === 'worker' ? 'worker' : 'node',
     });
   });

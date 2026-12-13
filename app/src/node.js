@@ -91,7 +91,7 @@ async function migrateV44(db) {
     rescue_email: 'admin@example.com',
     sites: JSON.stringify([{ name: '主站', url: 'https://points.example.com' }, { name: '备用站', url: 'https://points1.example.com' }]),
     ext_links: JSON.stringify({ github: '', home: '', blog: '' }),
-    system_version: 'v4.4（2026-10-15）',
+    system_version: 'v5.6（2026-12-13）',
     notify_sound: 'ganlu',
     notify_sound_url: '',
   };

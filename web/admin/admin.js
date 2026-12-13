@@ -17,6 +17,7 @@
   /* ---------- 全局状态 ---------- */
   let currentUser = null;
   let appData = { students: [], groups: [], rules: [], announcements: [], config: {} };
+let recordsById = new Map();
   let uiState = {
     page: 'students',
     studentSearch: '', studentBatch: false, studentSel: new Set(),
@@ -1484,7 +1485,7 @@
       <div class="form-row"><label class="form-label">分值（带符号）</label>
         <input id="fb-points" type="number" class="form-input" value="1" style="text-align:center;font-weight:700"></div>
       <div class="form-row"><label class="form-label">操作者</label>
-        <input id="fb-operator" class="form-input" value="teacher" maxlength="30"></div>
+        <input id="fb-operator" class="form-input" value="device" maxlength="30"></div>
       <div class="form-row"><label class="form-label">时间</label>
         <input id="fb-time" type="datetime-local" step="1" class="form-input"></div>
       <div class="modal-foot">
@@ -1508,7 +1509,7 @@
       if (!reason) return CP.toast('请填写原因', 'warn');
       if (!Number.isInteger(points) || points === 0) return CP.toast('分值需为非零整数', 'warn');
       try {
-        const operator = (box.querySelector('#fb-operator').value || '').trim() || 'teacher';
+        const operator = (box.querySelector('#fb-operator').value || '').trim() || 'device';
       await CP.api('/points/fabricate', { method: 'POST', body: { target, id: Number(id), reason, points, time, operator } });
         CP.closeModal(); CP.toast('拟造成功', 'success'); loadRecords();
       } catch (e) { CP.failToast(e, '拟造失败'); }
@@ -1524,9 +1525,10 @@
     try {
       const res = await CP.api(q);
       const list = res.data || [];
+      recordsById = new Map(list.map(r => [r.uid, r]));
       if (!list.length) { box.innerHTML = '<div class="empty"><i class="fas fa-inbox"></i><p>暂无记录</p></div>'; return; }
       box.innerHTML = `<div class="table-wrap tbl-scroll"><table class="cp-table">
-        <thead><tr><th>时间</th><th>学生</th><th>小组</th><th>原因</th><th>操作者</th><th style="text-align:right">积分</th></tr></thead>
+        <thead><tr><th>时间</th><th>学生</th><th>小组</th><th>原因</th><th>操作者</th><th style="text-align:right">积分</th>${isSuper ? '<th style="text-align:right">操作</th>' : ''}</tr></thead>
         <tbody>` + list.map(r => `<tr>
           <td class="text-3 nowrap">${CP.fmtTime(r.created_at, true)}</td>
           <td style="font-weight:600">${CP.esc(r.student_name || '-')}${isSuper && r.fabricated ? ' <span class="badge badge-orange" style="font-size:10px">拟造</span>' : ''}</td>
@@ -1534,9 +1536,61 @@
           <td>${CP.esc(r.reason || '')}</td>
           <td class="text-3" style="font-size:12px">${CP.esc(r.operator || '-')}</td>
           <td style="text-align:right;font-weight:700;color:${r.points > 0 ? 'var(--green)' : r.points < 0 ? 'var(--red)' : 'var(--text)'}">${r.points > 0 ? '+' : ''}${r.points}</td>
+          ${isSuper ? `<td style="text-align:right;white-space:nowrap">${r.fabricated ? `<button class="btn btn-soft btn-xs" onclick="App.editFabricate('${CP.esc(r.uid)}')"><i class="fas fa-pen"></i></button> <button class="btn btn-danger btn-xs" onclick="App.deleteFabricate('${CP.esc(r.uid)}')"><i class="fas fa-trash"></i></button>` : ''}</td>` : ''}
         </tr>`).join('') + `</tbody></table></div>
         <div class="text-3" style="text-align:center;padding:12px;font-size:12px">共 ${res.total || list.length} 条记录</div>`;
     } catch (e) { box.innerHTML = `<div class="empty"><i class="fas fa-triangle-exclamation"></i><p>加载失败：${CP.esc(e.message || '')}</p></div>`; }
+  }
+
+  /* v5.6 拟造记录编辑 / 删除（仅超管） */
+  function editFabricate(uid) {
+    const r = recordsById.get(uid);
+    if (!r) return CP.toast('记录已失效，请刷新', 'warn');
+    const signed = r.type === 'sub' ? -Number(r.points || 0) : Number(r.points || 0);
+    const d = new Date(Number(r.created_at) - new Date().getTimezoneOffset() * 60000);
+    const box = CP.modal(`
+      <h3><i class="fas fa-pen" style="color:var(--orange);margin-right:7px"></i>编辑拟造记录</h3>
+      <p class="text-2" style="margin:0 0 12px">${CP.esc(r.student_name || '')} · 修改后自动同步修正积分</p>
+      <div class="form-row"><label class="form-label">原因</label>
+        <input id="ef-reason" class="form-input" maxlength="200" value="${CP.esc(r.reason || '')}"></div>
+      <div class="form-row"><label class="form-label">分值（带符号）</label>
+        <input id="ef-points" type="number" class="form-input" value="${signed}" style="text-align:center;font-weight:700"></div>
+      <div class="form-row"><label class="form-label">操作者</label>
+        <input id="ef-operator" class="form-input" maxlength="30" value="${CP.esc(r.operator || 'device')}"></div>
+      <div class="form-row"><label class="form-label">时间</label>
+        <input id="ef-time" type="datetime-local" step="1" class="form-input" value="${d.toISOString().slice(0, 19)}"></div>
+      <div class="modal-foot">
+        <button class="btn" data-act="cancel">取消</button>
+        <button class="btn btn-primary" data-act="ok">保存</button>
+      </div>`, { size: 'sm' });
+    box.querySelector('[data-act=cancel]').onclick = () => CP.closeModal();
+    box.querySelector('[data-act=ok]').onclick = async () => {
+      const reason = box.querySelector('#ef-reason').value.trim();
+      const points = parseInt(box.querySelector('#ef-points').value);
+      const operator = box.querySelector('#ef-operator').value.trim() || 'device';
+      const timeStr = box.querySelector('#ef-time').value;
+      if (!reason) return CP.toast('请填写原因', 'warn');
+      if (!Number.isInteger(points) || points === 0) return CP.toast('分值需为非零整数', 'warn');
+      const body = { reason, points, operator };
+      if (timeStr) body.time = new Date(timeStr).getTime();
+      try {
+        await CP.api('/points/fabricate/' + encodeURIComponent(uid), { method: 'PUT', body });
+        CP.closeModal(); CP.toast('已保存', 'success');
+        refreshData().catch(() => {});
+        loadRecords();
+      } catch (e) { CP.failToast(e, '保存失败'); }
+    };
+  }
+  async function deleteFabricate(uid) {
+    const r = recordsById.get(uid);
+    const name = r ? r.student_name : '';
+    if (!confirm(`删除这条拟造记录吗？${name ? '（' + name + '）' : ''}将同时回滚其对积分的影响。`)) return;
+    try {
+      await CP.api('/points/fabricate/' + encodeURIComponent(uid), { method: 'DELETE' });
+      CP.toast('已删除', 'success');
+      refreshData().catch(() => {});
+      loadRecords();
+    } catch (e) { CP.failToast(e, '删除失败'); }
   }
 
   /* ============================================================
@@ -1783,6 +1837,8 @@
       <div class="switch-row"><label class="switch"><input type="checkbox" ${appData.config.modal_blur_enabled !== '0' ? 'checked' : ''} onchange="App.saveCfg('modal_blur_enabled',this.checked)"><span class="slider"></span></label><span>弹窗背景模糊（低配设备可关闭）</span></div>
 
       <h3 class="sec-t mt-20">前台体验</h3>
+      <div class="switch-row"><label class="switch"><input type="checkbox" ${appData.config.style_switch_enabled !== '0' ? 'checked' : ''} onchange="App.saveCfg('style_switch_enabled',this.checked)"><span class="slider"></span></label><span>允许前台切换风格（关闭后固定苹果风）</span></div>
+      <div class="switch-row"><label class="switch"><input type="checkbox" ${appData.config.group_stats_enabled !== '0' ? 'checked' : ''} onchange="App.saveCfg('group_stats_enabled',this.checked)"><span class="slider"></span></label><span>前台点击小组头像查看双周积分统计</span></div>
       <div class="form-row"><label class="form-label">右键菜单标题</label>
         <input id="set-ctx-menu-title" class="form-input" value="${CP.esc(appData.config.ctx_menu_title || '你想干嘛？')}" placeholder="你想干嘛？"></div>
       <div class="form-row"><label class="form-label">一言卡片链接</label>
@@ -1793,7 +1849,7 @@
       <div class="form-row"><label class="form-label">忘记密码救援邮箱</label>
         <input id="set-rescue-email" class="form-input" value="${CP.esc(appData.config.rescue_email || 'admin@example.com')}"></div>
       <div class="form-row"><label class="form-label">版本信息</label>
-        <input id="set-system-version" class="form-input" value="${CP.esc(appData.config.system_version || 'v4.4（2026-10-15）')}"></div>
+        <input id="set-system-version" class="form-input" value="${CP.esc(appData.config.system_version || 'v5.6（2026-12-13）')}"></div>
       <button class="btn btn-primary" onclick="App.saveSysInfo()"><i class="fas fa-save"></i> 保存系统信息</button>
       ` : ''}
 
@@ -1977,6 +2033,11 @@
         CP.bootstrap.modal_blur_enabled = val ? '1' : '0';
         CP.applyModalBlur();
       }
+      if (key === 'style_switch_enabled') {
+        CP.bootstrap.style_switch_enabled = val ? '1' : '0';
+        CP.applyStyle();
+      }
+      if (key === 'group_stats_enabled') CP.bootstrap.group_stats_enabled = val ? '1' : '0';
       CP.toast('已保存', 'success');
     }
     catch (e) { CP.failToast(e, '保存失败'); }
@@ -2164,7 +2225,7 @@
   /* v4.4 反馈 / 版本 / 头像菜单 */
   function feedback() { try { if (CP.feedbackModal) return CP.feedbackModal(); } catch (e) {} CP.toast('反馈功能即将上线', 'warn'); }
   function versionToast() {
-    const v = (appData.config && appData.config.system_version) || 'v4.4（2026-10-15）';
+    const v = (appData.config && appData.config.system_version) || 'v5.6（2026-12-13）';
     try { if (CP.versionToast) return CP.versionToast(); } catch (e) {}
     CP.toast(v, 'info', 3000);
   }
@@ -2990,7 +3051,7 @@
     showEditSysAnn, doEditSysAnn, delSysAnn, closeSysAnnModal,
     saMode, saInsertImg, toggleSysAnnActive,
     tierAddRow, tierDelRow, saveTierRules,
-    loadRecords, showFabricate,
+    loadRecords, showFabricate, editFabricate, deleteFabricate,
     exportRank, showExportRecords, doExportRecords,
     doBackupCreate, doBackupDownload, downloadBackup, restoreFromCloud, deleteBackup, showRestoreModal, doRestoreFile,
     switchBackupSide,
