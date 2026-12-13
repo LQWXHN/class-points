@@ -61,9 +61,11 @@ export function recordsRoutes() {
     const totalRow = await db.get(
       `SELECT COUNT(*) AS c FROM point_records WHERE ${whereSql}`, ...params);
     const isSuper = !!me && me.role === 'super';
-    const data = isSuper ? rows : rows.map(r => r.hidden
-      ? { ...r, reason: '管理员调整', operator: '管理员', fabricated: 0 }
-      : r);
+    const data = isSuper ? rows : rows.map(r => {
+      if (r.hidden) return { ...r, hidden: 0, reason: '管理员调整', operator: '管理员', fabricated: 0 };
+      if (r.fabricated) return { ...r, hidden: 0, fabricated: 0 };
+      return r;
+    });
     return c.json({ ok: true, data, total: totalRow.c });
   });
 
