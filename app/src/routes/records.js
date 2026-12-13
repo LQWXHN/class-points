@@ -53,19 +53,14 @@ export function recordsRoutes() {
     const limit = parseInt(c.req.query('limit') || '100');
     const offset = parseInt(c.req.query('offset') || '0');
     const wantHidden = c.req.query('include_hidden') === '1';
-    const statsScope = c.req.query('hidden_scope') === 'stats';
-    const includeHidden = wantHidden && (me ? (statsScope || me.role === 'super') : !!(await verifyDevice(c)));
+    const isSuper = !!me && me.role === 'super';
+    const includeHidden = wantHidden && isSuper;
     const { whereSql, params } = buildWhere(c.req.query(), { includeHidden });
     const sql = `SELECT * FROM point_records WHERE ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`;
     const rows = await db.all(sql, ...params, limit, offset);
     const totalRow = await db.get(
       `SELECT COUNT(*) AS c FROM point_records WHERE ${whereSql}`, ...params);
-    const isSuper = !!me && me.role === 'super';
-    const data = isSuper ? rows : rows.map(r => {
-      if (r.hidden) return { ...r, hidden: 0, reason: '管理员调整', operator: '管理员', fabricated: 0 };
-      if (r.fabricated) return { ...r, hidden: 0, fabricated: 0 };
-      return r;
-    });
+    const data = isSuper ? rows : rows.map(r => r.fabricated ? { ...r, fabricated: 0 } : r);
     return c.json({ ok: true, data, total: totalRow.c });
   });
 

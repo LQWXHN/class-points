@@ -810,7 +810,7 @@
     if (!group) return;
     const color = group.color || '#007aff';
     const PREVIEW = 6;
-    let offset = 0, showStudents = true, openUid = '', openAll = false;
+    let offset = 0, showStudents = true, openUid = '', openAll = false, gsList = [];
     const box = CP.modal('', { size: 'md', onShow: b => b.classList.add('gs-modal') });
     const token = String((CP._gsSeq = (CP._gsSeq || 0) + 1));
     box.dataset.gs = token;
@@ -818,6 +818,7 @@
 
     function shell(w, total, list) {
       if (!alive()) return;
+      gsList = list;
       const totalPoints = list.reduce((a, s) => a + Number(s.points || 0), 0);
       const maxK = Math.floor((Date.now() - GS_ANCHOR) / GS_SPAN);
       box.innerHTML = `
@@ -884,21 +885,23 @@
       if (!slot) return;
       slot.innerHTML = '<div class="gs-empty">加载中…</div>';
       try {
-        const r = await CP.api(`/records?student=${encodeURIComponent(uid)}&start=${w.start}&end=${w.end}&limit=300&include_hidden=1&hidden_scope=stats`, { handle401: false });
+        const r = await CP.api(`/records?student=${encodeURIComponent(uid)}&start=${w.start}&end=${w.end}&limit=300&include_hidden=1`, { handle401: false });
         if (!alive()) return;
         const rows = (r && r.data) || [];
         if (!rows.length) { slot.innerHTML = '<div class="gs-empty">本期无记录</div>'; return; }
         const sum = rows.reduce((a, x) => a + (x.type === 'sub' ? -Number(x.points || 0) : Number(x.points || 0)), 0);
+        const stu = gsList.find(x => x.uid === uid);
+        const sumAll = stu && typeof stu.delta === 'number' ? Number(stu.delta) : sum;
         const shown = openAll ? rows : rows.slice(0, PREVIEW);
         slot.innerHTML = shown.map(x => {
           const v = x.type === 'sub' ? -Number(x.points || 0) : Number(x.points || 0);
           return `<div class="gs-rec">
             <span class="gs-rec-t">${gsShortTime(x.created_at)}</span>
-            <span class="gs-rec-r">${CP.esc(x.reason || '-')}${x.fabricated ? ' <span class="fab-badge">拟造</span>' : ''}</span>
+            <span class="gs-rec-r">${CP.esc(x.reason || '-')}${x.hidden ? ' <span class="fab-badge hid-badge">直改</span>' : x.fabricated ? ' <span class="fab-badge">拟造</span>' : ''}</span>
             <span class="gs-rec-v" style="color:${gsColor(v)}">${gsSign(v)}</span>
           </div>`;
         }).join('') + `<div class="gs-rec-foot">
-          <span>共 ${rows.length} 条 · 合计 <b style="color:${gsColor(sum)}">${gsSign(sum)}</b></span>
+          <span>共 ${rows.length} 条 · 合计 <b style="color:${gsColor(sumAll)}">${gsSign(sumAll)}</b></span>
           ${rows.length > PREVIEW ? `<button class="gs-all" data-gsall>${openAll ? '收起' : '查看全部'}</button>` : ''}
         </div>`;
       } catch (e) { slot.innerHTML = `<div class="gs-empty">加载失败：${CP.esc(e.message || '')}</div>`; }
