@@ -730,7 +730,16 @@
   };
 
   /* ---------- 主题风格：苹果风 / 液态玻璃 ---------- */
-  CP.isAdminArea = /^\/admin(\/|$)/.test(location.pathname);
+  CP.isAdminArea = (function () {
+    const p = location.pathname.replace(/\/index\.html$/, '/');
+    if (/^\/admin(\/|$)/.test(p)) return true;
+    // 后台「历史记录」入口跳到这里，按后台区域处理（可自由换风格）
+    if (/^\/history(\.html)?$/.test(p)) {
+      const q = new URLSearchParams(location.search);
+      return q.get('from') === 'admin';
+    }
+    return false;
+  })();
   const STYLES = ['apple', 'liquid', 'vivid'];
   CP.getStyle = function () {
     let v = 'apple';
@@ -793,35 +802,47 @@
     const f = ms => { const d = new Date(ms); return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())}`; };
     return `${f(w.start)} — ${f(w.end)}`;
   }
-  CP.openGroupStats = function (group, opts = {}) {
+  function gsShortTime(ms) {
+    const d = new Date(Number(ms)), p = n => String(n).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  CP.openGroupStats = function (group) {
     if (!group) return;
     const color = group.color || '#007aff';
-    let offset = 0, showStudents = false, openUid = '';
-    const box = CP.modal('', { size: 'md' });
+    const PREVIEW = 6;
+    let offset = 0, showStudents = true, openUid = '', openAll = false;
+    const box = CP.modal('', { size: 'md', onShow: b => b.classList.add('gs-modal') });
 
     function shell(w, total, list) {
       const totalPoints = list.reduce((a, s) => a + Number(s.points || 0), 0);
+      const maxK = Math.floor((Date.now() - GS_ANCHOR) / GS_SPAN);
       box.innerHTML = `
-        <div class="gs-head">
-          <div class="gs-ico" style="background:${color}1a;color:${color}"><i class="fas fa-chart-simple"></i></div>
-          <div style="flex:1;min-width:0">
+        <div class="gs-head" style="--gs-c:${color}">
+          <div class="gs-ico"><i class="fas fa-chart-simple"></i></div>
+          <div class="gs-head-txt">
             <div class="gs-title">${CP.esc(group.name || '小组')} · 双周积分</div>
-            <div class="gs-sub">${gsRangeText(w)} · 第 ${w.k + 1} 期</div>
+            <div class="gs-sub">第 ${w.k + 1} 期 · ${gsRangeText(w)}</div>
           </div>
           <div class="gs-nav">
             <button class="gs-nav-btn" data-gsnav="-1" ${w.k <= 0 ? 'disabled' : ''}><i class="fas fa-chevron-left"></i></button>
-            <button class="gs-nav-btn" data-gsnav="1" ${w.k >= Math.floor((Date.now() - GS_ANCHOR) / GS_SPAN) ? 'disabled' : ''}><i class="fas fa-chevron-right"></i></button>
+            <button class="gs-nav-btn" data-gsnav="1" ${w.k >= maxK ? 'disabled' : ''}><i class="fas fa-chevron-right"></i></button>
           </div>
         </div>
-        <div class="gs-total">
-          <div class="gs-total-v" style="color:${gsColor(total)}">${gsSign(total)}</div>
-          <div class="gs-total-l">本期全组积分变化</div>
-          <div class="gs-total-now">当前全组总分 <b style="color:${color}">${totalPoints}</b></div>
+        <div class="gs-hero">
+          <div class="gs-hero-cell">
+            <div class="gs-hero-label">本期积分变化</div>
+            <div class="gs-hero-v" style="color:${gsColor(total)}">${gsSign(total)}</div>
+          </div>
+          <div class="gs-hero-cell gs-hero-r">
+            <div class="gs-hero-label">当前全组总分</div>
+            <div class="gs-hero-p">${totalPoints}</div>
+          </div>
         </div>
-        <button class="btn btn-soft btn-sm" data-gsmore style="width:100%;margin-top:4px">
-          <i class="fas fa-users"></i> ${showStudents ? '收起学生明细' : '更多信息'}
+        <button class="gs-more${showStudents ? ' on' : ''}" data-gsmore>
+          <span><i class="fas fa-users"></i> 学生明细 <em>${list.length} 人</em></span>
+          <i class="fas fa-chevron-down gs-more-ic"></i>
         </button>
-        <div id="gs-students" style="margin-top:10px"></div>`;
+        <div class="gs-body" id="gs-students"${showStudents ? '' : ' hidden'}></div>`;
       if (showStudents) renderStudents(list, w);
     }
 
@@ -829,14 +850,23 @@
       const wrap = box.querySelector('#gs-students');
       if (!wrap) return;
       if (!list.length) { wrap.innerHTML = '<div class="gs-empty">本组暂无学生</div>'; return; }
-      wrap.innerHTML = list.map(s => `
+      const add = list.reduce((a, s) => a + Math.max(0, Number(s.delta || 0)), 0);
+      const sub = list.reduce((a, s) => a + Math.min(0, Number(s.delta || 0)), 0);
+      const cnt = list.reduce((a, s) => a + Number(s.count || 0), 0);
+      wrap.innerHTML = `
+        <div class="gs-sum">
+          <span>加分 <b style="color:var(--green)">+${add}</b></span>
+          <span>扣分 <b style="color:var(--red)">${sub}</b></span>
+          <span>记录 <b>${cnt}</b> 条</span>
+        </div>` + list.map(s => `
         <div class="gs-stu" data-gsstu="${CP.esc(s.uid)}">
           <div class="gs-stu-main">
-            <div style="min-width:0">
+            <div class="gs-stu-txt">
               <div class="gs-stu-name">${CP.esc(s.name)}</div>
               <div class="gs-stu-no">学号 ${s.student_no ? CP.esc(s.student_no) : '—'}</div>
             </div>
             <div class="gs-stu-delta" style="color:${gsColor(s.delta)}">${gsSign(s.delta)}</div>
+            <i class="fas fa-chevron-right gs-stu-ic"></i>
           </div>
           <div class="gs-stu-detail" id="gsd-${CP.esc(s.uid)}"></div>
         </div>`).join('');
@@ -848,24 +878,30 @@
       if (!slot) return;
       slot.innerHTML = '<div class="gs-empty">加载中…</div>';
       try {
-        const r = await CP.api(`/records?student=${encodeURIComponent(uid)}&start=${w.start}&end=${w.end}&limit=300${opts.includeHidden ? '&include_hidden=1' : ''}`, { handle401: false });
+        const r = await CP.api(`/records?student=${encodeURIComponent(uid)}&start=${w.start}&end=${w.end}&limit=300&include_hidden=1&hidden_scope=stats`, { handle401: false });
         const rows = (r && r.data) || [];
-        slot.innerHTML = rows.length ? rows.map(x => {
+        if (!rows.length) { slot.innerHTML = '<div class="gs-empty">本期无记录</div>'; return; }
+        const sum = rows.reduce((a, x) => a + (x.type === 'sub' ? -Number(x.points || 0) : Number(x.points || 0)), 0);
+        const shown = openAll ? rows : rows.slice(0, PREVIEW);
+        slot.innerHTML = shown.map(x => {
           const v = x.type === 'sub' ? -Number(x.points || 0) : Number(x.points || 0);
           return `<div class="gs-rec">
-            <span class="gs-rec-t">${CP.fmtTime(x.created_at, true)}</span>
-            <span class="gs-rec-r">${CP.esc(x.reason || '-')}</span>
+            <span class="gs-rec-t">${gsShortTime(x.created_at)}</span>
+            <span class="gs-rec-r">${CP.esc(x.reason || '-')}${x.fabricated ? ' <span class="fab-badge">拟造</span>' : ''}</span>
             <span class="gs-rec-v" style="color:${gsColor(v)}">${gsSign(v)}</span>
           </div>`;
-        }).join('') : '<div class="gs-empty">本期无记录</div>';
-      } catch (e) { slot.innerHTML = '<div class="gs-empty">加载失败</div>'; }
+        }).join('') + `<div class="gs-rec-foot">
+          <span>共 ${rows.length} 条 · 合计 <b style="color:${gsColor(sum)}">${gsSign(sum)}</b></span>
+          ${rows.length > PREVIEW ? `<button class="gs-all" data-gsall>${openAll ? '收起' : '查看全部'}</button>` : ''}
+        </div>`;
+      } catch (e) { slot.innerHTML = `<div class="gs-empty">加载失败：${CP.esc(e.message || '')}</div>`; }
     }
 
     async function load() {
       const w = gsWindow(offset);
-      box.innerHTML = '<div class="gs-empty" style="padding:30px">加载中…</div>';
+      if (!box.querySelector('.gs-head')) box.innerHTML = '<div class="gs-empty" style="padding:30px">加载中…</div>';
       try {
-        const r = await CP.api(`/window-stats?group_id=${group.id}&start=${w.start}&end=${w.end}${opts.includeHidden ? '&include_hidden=1' : ''}`, { handle401: false });
+        const r = await CP.api(`/window-stats?group_id=${group.id}&start=${w.start}&end=${w.end}`, { handle401: false });
         const list = (r && r.students) || [];
         const total = r && typeof r.total === 'number' ? r.total : list.reduce((a, b) => a + b.delta, 0);
         shell(w, total, list);
@@ -876,16 +912,18 @@
 
     box.addEventListener('click', async e => {
       const nav = e.target.closest('[data-gsnav]');
-      if (nav) { offset += Number(nav.getAttribute('data-gsnav')); await load(); return; }
+      if (nav) { offset += Number(nav.getAttribute('data-gsnav')); openUid = ''; openAll = false; await load(); return; }
       const more = e.target.closest('[data-gsmore]');
-      if (more) { showStudents = !showStudents; openUid = ''; await load(); return; }
+      if (more) { showStudents = !showStudents; openUid = ''; openAll = false; await load(); return; }
+      const all = e.target.closest('[data-gsall]');
+      if (all) { openAll = !openAll; await loadStudentDetail(openUid, gsWindow(offset)); return; }
       const stu = e.target.closest('[data-gsstu]');
       if (stu) {
         const uid = stu.getAttribute('data-gsstu');
         const slot = box.querySelector('#gsd-' + CSS.escape(uid));
         if (!slot) return;
-        if (openUid === uid && slot.innerHTML) { openUid = ''; slot.innerHTML = ''; return; }
-        openUid = uid;
+        if (openUid === uid && slot.innerHTML) { openUid = ''; openAll = false; slot.innerHTML = ''; return; }
+        openUid = uid; openAll = false;
         box.querySelectorAll('.gs-stu-detail').forEach(d => { d.innerHTML = ''; });
         await loadStudentDetail(uid, gsWindow(offset));
       }

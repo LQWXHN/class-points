@@ -29,6 +29,7 @@ function buildQuery(reset) {
   if (state.end) p.set('end', localDayEndMs(state.end));
   if (state.type !== 'all') p.set('type', state.type);
   if (state.kw) p.set('kw', state.kw);
+  if (IS_SUPER) p.set('include_hidden', '1');
   return p;
 }
 
@@ -78,9 +79,11 @@ function ptHTML(r) {
 
 function rowHTML(r) {
   const fab = IS_SUPER && r.fabricated;
+  const hid = IS_SUPER && r.hidden && !r.fabricated;
+  const tag = fab ? ' <span class="fab-badge">拟造</span>' : hid ? ' <span class="fab-badge hid-badge">直改</span>' : '';
   const ops = IS_SUPER ? `<td style="text-align:right;white-space:nowrap">${fab ? `<button class="fab-op" data-fab-edit="${CP.esc(r.uid)}" title="编辑拟造记录"><i class="fas fa-pen"></i></button><button class="fab-op fab-del" data-fab-del="${CP.esc(r.uid)}" title="删除拟造记录"><i class="fas fa-trash"></i></button>` : ''}</td>` : '';
   return `<tr>
-    <td>${CP.esc(r.student_name || '-')}${fab ? ' <span class="fab-badge">拟造</span>' : ''}</td>
+    <td>${CP.esc(r.student_name || '-')}${tag}</td>
     <td class="text-2">${CP.esc(r.group_name || '未分组')}</td>
     <td>${typeChip(r)}</td>
     <td class="text-2">${CP.esc(r.reason || '-')}</td>
@@ -104,7 +107,7 @@ function render() {
     <div class="card mrec fade-in">
       <div class="mrec-top">
         <div>
-          <div class="mrec-name">${CP.esc(r.student_name || '-')}${IS_SUPER && r.fabricated ? ' <span class="fab-badge">拟造</span>' : ''}</div>
+          <div class="mrec-name">${CP.esc(r.student_name || '-')}${IS_SUPER && r.fabricated ? ' <span class="fab-badge">拟造</span>' : IS_SUPER && r.hidden ? ' <span class="fab-badge hid-badge">直改</span>' : ''}</div>
           <div class="mrec-sub">${CP.esc(r.group_name || '未分组')} · ${CP.esc(r.operator || 'device')}</div>
         </div>
         ${ptHTML(r)}
